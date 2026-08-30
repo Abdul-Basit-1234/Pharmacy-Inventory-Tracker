@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div style="display:flex; justify-content:center; margin-top:60px;">
+    <form method="post" class="form-card" style="width:100%;">
+        <h2 style="margin-top:0; color:#1f4e5f;">Staff Login</h2>
+        {% if error %}
+        <p style="color:#b3413d; font-size:14px;">{{ error }}</p>
+        {% endif %}
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password" autofocus required>
+        <div class="form-actions">
+            <button class="btn" type="submit">Log In</button>
+        </div>
+    </form>
+</div>
+
+{% endblock %}
