@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <form method="get" action="{{ url_for('reorder') }}" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:13px; color:#444;">Low stock below:
+            <input type="number" name="threshold" value="{{ threshold }}" min="1" style="width:70px;">
+        </label>
+        <label style="font-size:13px; color:#444;">Reorder up to:
+            <input type="number" name="par_level" value="{{ par_level }}" min="1" style="width:70px;">
+        </label>
+        <button class="btn btn-small" type="submit">Update</button>
+    </form>
+    <a class="btn" href="{{ url_for('export_reorder_csv', threshold=threshold, par_level=par_level) }}" style="background:#2e7d4f;">⬇ Export CSV</a>
+    <a class="btn btn-danger" href="{{ url_for('index') }}">← Back to Inventory</a>
+</div>
+
+<p style="color:#666; font-size:13px; margin-top:-8px;">
+    {{ items|length }} medicine(s) below {{ threshold }} units. Suggested quantities bring stock back up to {{ par_level }}.
+</p>
+
+{% if items %}
+<table>
+    <thead>
+        <tr>
+            <th></th>
+            <th>Medicine Name</th>
+            <th>Batch No.</th>
+            <th>Current Qty</th>
+            <th>Suggested Reorder Qty</th>
+            <th>Purchase Price</th>
+            <th>Est. Reorder Cost</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for m in items %}
+        <tr class="low-stock-warning">
+            <td><input type="checkbox"></td>
+            <td>{{ m.name }}</td>
+            <td>{{ m.batch_number or "-" }}</td>
+            <td>{{ m.quantity }}</td>
+            <td><strong>{{ m.suggested_qty }}</strong></td>
+            <td>{{ "%.2f"|format(m.purchase_price or 0) }}</td>
+            <td>Rs {{ "%.2f"|format(m.est_cost) }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+<div class="total-box">
+    Estimated Reorder Cost: Rs {{ "%.2f"|format(total_cost) }}
+</div>
+{% else %}
+<div class="empty-state">Nothing is below {{ threshold }} units right now. Stock looks healthy.</div>
+{% endif %}
+
+{% endblock %}

@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <h2 style="margin:0;">⚠ Drug Interaction Rules</h2>
+    <a class="btn btn-danger" href="{{ url_for('index') }}">← Back to Inventory</a>
+</div>
+
+<div class="form-card" style="max-width:600px;">
+    <form method="post" action="{{ url_for('interactions') }}" id="interaction-form">
+        <label for="drug_a">Drug A *</label>
+        <select id="drug_a" name="drug_a" required>
+            <option value="">-- select medicine --</option>
+            {% for m in medicines %}
+            <option value="{{ m.name }}">{{ m.name }}{% if m.generic_name %} ({{ m.generic_name }}){% endif %}</option>
+            {% endfor %}
+        </select>
+        <div id="drug_a_info" style="font-size:12px; margin-top:4px; color:#444;"></div>
+
+        <label for="drug_b" style="margin-top:16px;">Drug B *</label>
+        <select id="drug_b" name="drug_b" required>
+            <option value="">-- select medicine --</option>
+            {% for m in medicines %}
+            <option value="{{ m.name }}">{{ m.name }}{% if m.generic_name %} ({{ m.generic_name }}){% endif %}</option>
+            {% endfor %}
+        </select>
+        <div id="drug_b_info" style="font-size:12px; margin-top:4px; color:#444;"></div>
+
+        <div id="auto-warning" style="display:none; margin-top:14px; padding:10px; background:#fbf7ea; border-left:4px solid #c9a415; font-size:13px;"></div>
+
+        <label for="severity" style="margin-top:16px;">Severity *</label>
+        <select id="severity" name="severity">
+            <option value="Major">Major (avoid combination)</option>
+            <option value="Moderate" selected>Moderate (use with caution)</option>
+            <option value="Minor">Minor (monitor)</option>
+        </select>
+
+        <label for="description">Warning / Notes</label>
+        <textarea id="description" name="description" rows="3" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:4px; font-family:inherit;" placeholder="e.g. Increased risk of bleeding when combined"></textarea>
+
+        <div class="form-actions">
+            <button class="btn" type="submit">+ Add Interaction Rule</button>
+        </div>
+    </form>
+</div>
+
+<script>
+const MED_INFO = [
+    {% for m in medicines %}
+    {name: {{ m.name|tojson }}, generic: {{ (m.generic_name or "")|tojson }}, indication: {{ (m.indication or "")|tojson }}, contraindication: {{ (m.contraindication or "")|tojson }}, sideEffects: {{ (m.side_effects or "")|tojson }}, interactionsText: {{ (m.interactions_text or "")|tojson }}},
+    {% endfor %}
+];
+
+function norm(s) { return (s || "").trim().toLowerCase(); }
+
+function findMed(name) {
+    return MED_INFO.find(m => m.name === name);
+}
+
+function renderInfo(elId, med) {
+    const el = document.getElementById(elId);
+    if (!med) { el.innerHTML = ""; return; }
+    if (!med.indication && !med.contraindication && !med.sideEffects) {
+        el.innerHTML = `<em>No indication on file for ${med.name} yet — add it via Edit Medicine (Fetch from FDA) for it to show here.</em>`;
+        return;
+    }
+    el.innerHTML = `
+        <div><strong>Indication:</strong> ${med.indication || "Not specified"}</div>
+        <div><strong>Contraindications:</strong> ${med.contraindication || "Not specified"}</div>
+        <div><strong>Side Effects:</strong> ${med.sideEffects || "Not specified"}</div>
+    `;
+}
+
+function checkAutoWarning() {
+    const a = findMed(document.getElementById("drug_a").value);
+    const b = findMed(document.getElementById("drug_b").value);
+    const warnBox = document.getElementById("auto-warning");
+    if (!a || !b || a.name === b.name) { warnBox.style.display = "none"; return; }
+
+    const aMentionsB = norm(a.interactionsText).includes(norm(b.name)) || (b.generic && norm(a.interactionsText).includes(norm(b.generic)));
+    const bMentionsA = norm(b.interactionsText).includes(norm(a.name)) || (a.generic && norm(b.interactionsText).includes(norm(a.generic)));
+
+    if (aMentionsB || bMentionsA) {
+        const sourceText = aMentionsB ? a.interactionsText : b.interactionsText;
+        warnBox.style.display = "block";
+        warnBox.innerHTML = `⚠ <strong>FDA label auto-detected a possible interaction</strong> between ${a.name} and ${b.name}. Suggested note (edit as needed): <br><em>"${sourceText}"</em>`;
+        const descField = document.getElementById("description");
+        if (!descField.value) descField.value = sourceText;
+    } else {
+        warnBox.style.display = "none";
+    }
+}
+
+document.getElementById("drug_a").addEventListener("change", () => {
+    renderInfo("drug_a_info", findMed(document.getElementById("drug_a").value));
+    checkAutoWarning();
+});
+document.getElementById("drug_b").addEventListener("change", () => {
+    renderInfo("drug_b_info", findMed(document.getElementById("drug_b").value));
+    checkAutoWarning();
+});
+</script>
+
+<h3 style="margin-top:28px;">Current Rules</h3>
+{% if interactions %}
+<table>
+    <thead>
+        <tr>
+            <th>Drug A</th>
+            <th>Drug B</th>
+            <th>Severity</th>
+            <th>Warning / Notes</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for i in interactions %}
+        <tr>
+            <td>{{ i.drug_a }}</td>
+            <td>{{ i.drug_b }}</td>
+            <td>
+                {% if i.severity == "Major" %}<span class="badge badge-red">{{ i.severity }}</span>
+                {% elif i.severity == "Moderate" %}<span class="badge badge-yellow">{{ i.severity }}</span>
+                {% else %}{{ i.severity }}{% endif %}
+            </td>
+            <td>{{ i.description or "-" }}</td>
+            <td>
+                <form class="inline" method="post" action="{{ url_for('delete_interaction', interaction_id=i.id) }}"
+                      onsubmit="return confirm('Delete this interaction rule?');">
+                    <button class="btn btn-small btn-danger" type="submit">Delete</button>
+                </form>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty-state">No interaction rules yet. Add pairs of drugs above that shouldn't be sold together without a warning.</div>
+{% endif %}
+
+{% endblock %}

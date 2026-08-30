@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <h2 style="margin:0;">Sale Receipt #{{ sale.id }}</h2>
+    <div>
+        <button class="btn" onclick="window.print()">🖨 Print</button>
+        <a class="btn" href="{{ url_for('billing') }}" style="background:#2e7d4f;">+ New Sale</a>
+        <a class="btn btn-danger" href="{{ url_for('index') }}">Back to Inventory</a>
+    </div>
+</div>
+
+<div class="form-card" style="max-width:600px;">
+    <p><strong>Date:</strong> {{ sale.created_at }}</p>
+    <table style="margin-top:12px;">
+        <thead>
+            <tr>
+                <th>Medicine</th>
+                <th>Qty</th>
+                <th>Unit Price</th>
+                <th>Subtotal</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr>
+                <td>{{ item.medicine_name }}</td>
+                <td>{{ item.quantity }}</td>
+                <td>{{ "%.2f"|format(item.unit_price) }}</td>
+                <td>{{ "%.2f"|format(item.subtotal) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <div class="total-box">
+        Total: {{ "%.2f"|format(sale.total) }}
+    </div>
+</div>
+
+<div class="form-card" style="max-width:600px; margin-top:16px;">
+    <h3 style="margin-top:0;">Medicine Information</h3>
+    {% for item in items %}
+    <div style="margin-bottom:14px; padding-bottom:12px; {% if not loop.last %}border-bottom:1px solid #eee;{% endif %}">
+        <strong>{{ item.medicine_name }}</strong>
+        <div style="font-size:13px; margin-top:4px; color:#333;">
+            <div><strong>Indication:</strong> {{ item.indication or "Not specified" }}</div>
+            <div><strong>Contraindications:</strong> {{ item.contraindication or "Not specified" }}</div>
+            <div><strong>Side Effects:</strong> {{ item.side_effects or "Not specified" }}</div>
+        </div>
+    </div>
+    {% endfor %}
+    <p style="font-size:12px; color:#777; margin-bottom:0;">This information is for reference only and does not replace pharmacist counseling.</p>
+</div>
+
+{% endblock %}

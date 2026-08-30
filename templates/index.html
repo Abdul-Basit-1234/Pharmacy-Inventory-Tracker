@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <form method="get" action="{{ url_for('index') }}">
+        <input type="text" name="q" placeholder="Search medicine name..." value="{{ query }}">
+        <button class="btn btn-small" type="submit">Search</button>
+        {% if query %}
+        <a class="btn btn-small btn-danger" href="{{ url_for('index') }}">Clear</a>
+        {% endif %}
+    </form>
+    <a class="btn" href="{{ url_for('add') }}">+ Add New Medicine</a>
+    <a class="btn" href="{{ url_for('interactions') }}" style="background:#c9a415;">⚠ Interactions</a>
+    <a class="btn" href="{{ url_for('billing') }}" style="background:#2e7d4f;">🧾 Billing / New Sale</a>
+    <a class="btn" href="{{ url_for('reports') }}" style="background:#6b3fa0;">📊 Reports</a>
+    <a class="btn" href="{{ url_for('reorder') }}" style="background:#b3413d;">🔁 Reorder List</a>
+    <a class="btn" href="{{ url_for('export_inventory_csv') }}" style="background:#555;">⬇ Export CSV</a>
+</div>
+
+<div class="legend">
+    <span><span class="swatch red"></span> Expiring within 30 days</span>
+    <span><span class="swatch yellow"></span> Low stock (below 10)</span>
+</div>
+
+{% if medicines %}
+<table>
+    <thead>
+        <tr>
+            <th>Medicine Name</th>
+            <th>Batch No.</th>
+            <th>Quantity</th>
+            <th>Expiry Date</th>
+            <th>Purchase Price</th>
+            <th>Selling Price</th>
+            <th class="actions-col">Actions</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for m in medicines %}
+        <tr class="{% if m.expiry_flag %}expiry-warning{% endif %} {% if m.low_stock_flag %}low-stock-warning{% endif %}">
+            <td>{{ m.name }}</td>
+            <td>{{ m.batch_number or "-" }}</td>
+            <td>{{ m.quantity }} {% if m.low_stock_flag %}<span class="badge badge-yellow">LOW STOCK</span>{% endif %}</td>
+            <td>{{ m.expiry_date or "-" }} {% if m.expiry_flag %}<span class="badge badge-red">EXPIRING SOON</span>{% endif %}</td>
+            <td>{{ "%.2f"|format(m.purchase_price or 0) }}</td>
+            <td>{{ "%.2f"|format(m.selling_price or 0) }}</td>
+            <td class="actions-col">
+                <a class="btn btn-small" href="{{ url_for('edit', med_id=m.id) }}">Edit</a>
+                <form class="inline" method="post" action="{{ url_for('delete', med_id=m.id) }}"
+                      onsubmit="return confirm('Delete {{ m.name }}?');">
+                    <button class="btn btn-small btn-danger" type="submit">Delete</button>
+                </form>
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty-state">
+    {% if query %}
+        No medicines found matching "{{ query }}".
+    {% else %}
+        No medicines in inventory yet. Click "Add New Medicine" to get started.
+    {% endif %}
+</div>
+{% endif %}
+
+{% endblock %}

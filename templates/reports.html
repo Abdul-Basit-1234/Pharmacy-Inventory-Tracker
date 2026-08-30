@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <form method="get" action="{{ url_for('reports') }}" id="range-form" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <select name="range" id="range-select" onchange="document.getElementById('custom-dates').style.display = this.value === 'custom' ? 'inline-flex' : 'none'; if (this.value !== 'custom') this.form.submit();">
+            <option value="today" {% if range_key == "today" %}selected{% endif %}>Today</option>
+            <option value="last7" {% if range_key == "last7" %}selected{% endif %}>Last 7 days</option>
+            <option value="last30" {% if range_key == "last30" %}selected{% endif %}>Last 30 days</option>
+            <option value="thismonth" {% if range_key == "thismonth" %}selected{% endif %}>This month</option>
+            <option value="custom" {% if range_key == "custom" %}selected{% endif %}>Custom range</option>
+        </select>
+        <span id="custom-dates" style="display: {% if range_key == 'custom' %}inline-flex{% else %}none{% endif %}; gap:8px; align-items:center;">
+            <input type="date" name="start_date" value="{{ start_date }}">
+            <span>to</span>
+            <input type="date" name="end_date" value="{{ end_date }}">
+            <button class="btn btn-small" type="submit">Apply</button>
+        </span>
+    </form>
+    <a class="btn" href="{{ url_for('billing') }}" style="background:#2e7d4f;">🧾 Billing / New Sale</a>
+    <a class="btn" href="{{ url_for('export_sales_report_csv', range=range_key, start_date=start_date, end_date=end_date) }}" style="background:#555;">⬇ Export CSV</a>
+    <a class="btn btn-danger" href="{{ url_for('index') }}">← Back to Inventory</a>
+</div>
+
+<p style="color:#666; font-size:13px; margin-top:-8px;">
+    Showing results for <strong>{{ start_date }}</strong> to <strong>{{ end_date }}</strong>
+</p>
+
+<div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:24px;">
+    <div class="total-box" style="background:#eaf5ee; border-color:#2e7d4f; color:#1f4e5f;">
+        Revenue<br><span style="font-size:24px;">Rs {{ "%.2f"|format(revenue) }}</span>
+    </div>
+    <div class="total-box" style="background:#fdf3cf; border-color:#c9a415; color:#7a5c00;">
+        Cost of Goods<br><span style="font-size:24px;">Rs {{ "%.2f"|format(cost) }}</span>
+    </div>
+    <div class="total-box" style="background:#e6f0fb; border-color:#1f4e5f; color:#1f4e5f;">
+        Profit<br><span style="font-size:24px;">Rs {{ "%.2f"|format(profit) }}</span>
+    </div>
+    <div class="total-box" style="background:#f1e9fb; border-color:#6b3fa0; color:#4a2c73;">
+        Margin<br><span style="font-size:24px;">{{ "%.1f"|format(margin) }}%</span>
+    </div>
+    <div class="total-box" style="background:white; border-color:#ccc; color:#333;">
+        Invoices / Units Sold<br><span style="font-size:20px;">{{ num_sales }} / {{ units_sold }}</span>
+    </div>
+</div>
+
+<h3 style="color:#1f4e5f;">Revenue by Day</h3>
+{% if daily %}
+<div style="background:white; padding:20px 16px 8px 16px; border-radius:6px; box-shadow:0 1px 3px rgba(0,0,0,0.1); margin-bottom:24px;">
+    <div style="display:flex; align-items:flex-end; gap:6px; height:160px;">
+        {% for d in daily %}
+        <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%;" title="{{ d.day }}: Rs {{ '%.2f'|format(d.revenue) }} revenue, Rs {{ '%.2f'|format(d.profit) }} profit">
+            <div style="width:100%; max-width:36px; background:#2e7d4f; border-radius:3px 3px 0 0; height:{{ d.bar_pct }}%; min-height:2px;"></div>
+        </div>
+        {% endfor %}
+    </div>
+    <div style="display:flex; gap:6px; margin-top:6px;">
+        {% for d in daily %}
+        <div style="flex:1; text-align:center; font-size:10px; color:#777; white-space:nowrap; overflow:hidden;">{{ d.day[5:] }}</div>
+        {% endfor %}
+    </div>
+</div>
+{% else %}
+<div class="empty-state" style="margin-bottom:24px;">No sales recorded in this period.</div>
+{% endif %}
+
+<h3 style="color:#1f4e5f;">Best-Selling Medicines</h3>
+{% if best_sellers %}
+<table>
+    <thead>
+        <tr>
+            <th>#</th>
+            <th>Medicine Name</th>
+            <th>Units Sold</th>
+            <th>Revenue</th>
+            <th>Cost</th>
+            <th>Profit</th>
+            <th>Margin</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for b in best_sellers %}
+        <tr>
+            <td>{{ loop.index }}</td>
+            <td>{{ b.name }}</td>
+            <td>{{ b.qty_sold }}</td>
+            <td>Rs {{ "%.2f"|format(b.revenue) }}</td>
+            <td>Rs {{ "%.2f"|format(b.cost) }}</td>
+            <td>Rs {{ "%.2f"|format(b.profit) }}</td>
+            <td>{{ "%.1f"|format(b.margin) }}%</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<div class="empty-state">No sales recorded in this period.</div>
+{% endif %}
+
+{% endblock %}

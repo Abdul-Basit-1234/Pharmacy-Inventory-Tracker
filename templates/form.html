@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h2>{{ action }} Medicine</h2>
+
+<div class="form-card">
+    <form method="post">
+        <label for="name">Medicine Name *</label>
+        <input type="text" id="name" name="name" required value="{{ medicine.name if medicine else '' }}">
+
+        <label for="batch_number">Batch Number</label>
+        <input type="text" id="batch_number" name="batch_number" value="{{ medicine.batch_number if medicine else '' }}">
+
+        <label for="quantity">Quantity in Stock *</label>
+        <input type="number" id="quantity" name="quantity" min="0" required value="{{ medicine.quantity if medicine else 0 }}">
+
+        <label for="expiry_date">Expiry Date</label>
+        <input type="date" id="expiry_date" name="expiry_date" value="{{ medicine.expiry_date if medicine else '' }}">
+
+        <label for="purchase_price">Purchase Price</label>
+        <input type="number" step="0.01" id="purchase_price" name="purchase_price" value="{{ medicine.purchase_price if medicine else 0 }}">
+
+        <label for="selling_price">Selling Price</label>
+        <input type="number" step="0.01" id="selling_price" name="selling_price" value="{{ medicine.selling_price if medicine else 0 }}">
+
+        <label for="generic_name">Generic / Active Ingredient Name</label>
+        <div style="display:flex; gap:8px; align-items:flex-start;">
+            <input type="text" id="generic_name" name="generic_name" style="flex:1; margin-top:4px;" placeholder="e.g. Paracetamol, Amoxicillin" value="{{ medicine.generic_name if medicine else '' }}">
+            <button type="button" class="btn btn-small" id="fetch-fda-btn" style="margin-top:4px; white-space:nowrap;">🔍 Fetch from FDA</button>
+        </div>
+        <div id="fda-status" style="font-size:12px; margin-top:4px; color:#777;"></div>
+
+        <label for="indication">Indication (what it's used for)</label>
+        <textarea id="indication" name="indication" rows="2" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:4px; font-family:inherit;">{{ medicine.indication if medicine else '' }}</textarea>
+
+        <label for="contraindication">Contraindications</label>
+        <textarea id="contraindication" name="contraindication" rows="2" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:4px; font-family:inherit;">{{ medicine.contraindication if medicine else '' }}</textarea>
+
+        <label for="side_effects">Side Effects</label>
+        <textarea id="side_effects" name="side_effects" rows="2" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:4px; font-family:inherit;">{{ medicine.side_effects if medicine else '' }}</textarea>
+
+        <label for="interactions_text">Known Interactions (from FDA label)</label>
+        <textarea id="interactions_text" name="interactions_text" rows="2" style="width:100%; margin-top:4px; padding:8px; border:1px solid #ccc; border-radius:4px; font-family:inherit;">{{ medicine.interactions_text if medicine else '' }}</textarea>
+        <div style="font-size:12px; color:#888; margin-top:2px;">Used to auto-warn at billing if this text mentions another medicine being sold in the same order.</div>
+
+        <div class="form-actions">
+            <button class="btn" type="submit">{{ action }} Medicine</button>
+            <a class="btn btn-danger" href="{{ url_for('index') }}">Cancel</a>
+        </div>
+    </form>
+</div>
+
+<script>
+document.getElementById("fetch-fda-btn").addEventListener("click", async () => {
+    const statusEl = document.getElementById("fda-status");
+    const genericInput = document.getElementById("generic_name");
+    const nameInput = document.getElementById("name");
+    const query = genericInput.value.trim() || nameInput.value.trim();
+    if (!query) {
+        statusEl.textContent = "Type a generic name (or medicine name) first.";
+        statusEl.style.color = "#b3413d";
+        return;
+    }
+    statusEl.textContent = "Searching FDA database...";
+    statusEl.style.color = "#777";
+    try {
+        const res = await fetch(`/lookup_drug?generic_name=${encodeURIComponent(query)}`);
+        const data = await res.json();
+        if (!data.found) {
+            statusEl.textContent = "Not found in FDA database — likely a local-only brand/generic. Please enter details manually.";
+            statusEl.style.color = "#b3413d";
+            return;
+        }
+        if (data.indication) document.getElementById("indication").value = data.indication;
+        if (data.contraindication) document.getElementById("contraindication").value = data.contraindication;
+        if (data.side_effects) document.getElementById("side_effects").value = data.side_effects;
+        if (data.interactions_text) document.getElementById("interactions_text").value = data.interactions_text;
+        statusEl.textContent = `Filled from FDA label matched on "${data.matched_name}". Review and edit before saving.`;
+        statusEl.style.color = "#2e7d4f";
+    } catch (err) {
+        statusEl.textContent = "Couldn't reach FDA database (no internet connection?). Please enter details manually.";
+        statusEl.style.color = "#b3413d";
+    }
+});
+</script>
+
+{% endblock %}

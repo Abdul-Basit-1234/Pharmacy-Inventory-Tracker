@@ -1,0 +1,225 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="toolbar">
+    <h2 style="margin:0;">New Sale</h2>
+    <div>
+        <a class="btn" href="{{ url_for('interactions') }}" style="background:#c9a415;">⚠ Manage Interactions</a>
+        <a class="btn" href="{{ url_for('reports') }}" style="background:#6b3fa0;">📊 Reports</a>
+        <a class="btn btn-danger" href="{{ url_for('index') }}">← Back to Inventory</a>
+    </div>
+</div>
+
+<div id="interaction-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:100; align-items:center; justify-content:center;">
+    <div style="background:white; max-width:480px; width:90%; border-radius:8px; padding:20px 24px; box-shadow:0 4px 20px rgba(0,0,0,0.3);">
+        <h3 id="interaction-modal-title" style="margin-top:0; color:#b3413d;">⚠ Drug Interaction Warning</h3>
+        <div id="interaction-modal-body" style="font-size:14px; line-height:1.5;"></div>
+        <div class="form-actions">
+            <button type="button" class="btn" style="background:#b3413d;" onclick="document.getElementById('interaction-modal').style.display='none';">OK, understood</button>
+        </div>
+    </div>
+</div>
+
+{% if medicines %}
+<form method="post" action="{{ url_for('checkout') }}" id="billing-form">
+    <table id="billing-table">
+        <thead>
+            <tr>
+                <th>Medicine</th>
+                <th>Available Stock</th>
+                <th>Price</th>
+                <th>Qty to Sell</th>
+                <th>Subtotal</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody id="billing-rows">
+            <!-- rows added by JS -->
+        </tbody>
+    </table>
+
+    <div style="margin-top:12px;">
+        <button type="button" class="btn" id="add-row-btn">+ Add Item</button>
+    </div>
+
+    <div class="total-box">
+        Total: <span id="total-display">0.00</span>
+    </div>
+
+    <div class="form-actions">
+        <button class="btn" type="submit" style="background:#2e7d4f;">Complete Sale</button>
+    </div>
+</form>
+
+<script>
+const MEDICINES = [
+    {% for m in medicines %}
+    {id: {{ m.id }}, name: {{ m.name|tojson }}, generic: {{ (m.generic_name or "")|tojson }}, stock: {{ m.quantity }}, price: {{ m.selling_price or 0 }}, interactionsText: {{ (m.interactions_text or "")|tojson }}},
+    {% endfor %}
+];
+
+const INTERACTIONS = [
+    {% for i in interactions %}
+    {a: {{ i.drug_a|tojson }}, b: {{ i.drug_b|tojson }}, severity: {{ i.severity|tojson }}, description: {{ i.description|tojson }}},
+    {% endfor %}
+];
+
+const rowsBody = document.getElementById("billing-rows");
+const totalDisplay = document.getElementById("total-display");
+const warnedPairs = new Set();
+
+function norm(name) {
+    return (name || "").trim().toLowerCase();
+}
+
+function currentSelectedMeds() {
+    const meds = [];
+    document.querySelectorAll(".med-select").forEach(sel => {
+        const med = MEDICINES.find(m => String(m.id) === sel.value);
+        if (med) meds.push(med);
+    });
+    return meds;
+}
+
+function checkInteractions() {
+    const meds = currentSelectedMeds();
+    const matches = [];
+
+    for (let i = 0; i < meds.length; i++) {
+        for (let j = i + 1; j < meds.length; j++) {
+            const m1 = meds[i], m2 = meds[j];
+            const n1 = norm(m1.name), n2 = norm(m2.name);
+            const pairKey = [n1, n2].sort().join("|");
+            if (warnedPairs.has(pairKey)) continue;
+            let hit = null;
+
+            // 1. Manually entered interaction rules (Manage Interactions page)
+            INTERACTIONS.forEach(rule => {
+                const ra = norm(rule.a), rb = norm(rule.b);
+                if ((n1 === ra && n2 === rb) || (n1 === rb && n2 === ra)) {
+                    hit = { drugA: m1.name, drugB: m2.name, severity: rule.severity, description: rule.description, source: "Manual rule" };
+                }
+            });
+
+            // 2. Automatic check: does one drug's FDA label mention the other drug (by brand or generic name)?
+            if (!hit) {
+                const checkText = (text, otherNames) => {
+                    const t = norm(text);
+                    if (!t) return false;
+                    return otherNames.some(n => n && n.length > 3 && t.includes(norm(n)));
+                };
+                if (checkText(m1.interactionsText, [m2.name, m2.generic])) {
+                    hit = { drugA: m1.name, drugB: m2.name, severity: "Unspecified", description: `FDA label for ${m1.name} mentions an interaction involving ${m2.name}.`, source: "FDA label (auto)" };
+                } else if (checkText(m2.interactionsText, [m1.name, m1.generic])) {
+                    hit = { drugA: m1.name, drugB: m2.name, severity: "Unspecified", description: `FDA label for ${m2.name} mentions an interaction involving ${m1.name}.`, source: "FDA label (auto)" };
+                }
+            }
+
+            if (hit) {
+                warnedPairs.add(pairKey);
+                matches.push(hit);
+            }
+        }
+    }
+    if (matches.length > 0) {
+        showInteractionModal(matches);
+    }
+}
+
+function showInteractionModal(matches) {
+    const body = document.getElementById("interaction-modal-body");
+    body.innerHTML = matches.map(m => `
+        <div style="margin-bottom:10px; padding:10px; border-left:4px solid ${m.severity === 'Major' ? '#b3413d' : (m.severity === 'Moderate' ? '#c9a415' : '#888')}; background:#fbf7ea;">
+            <strong>${m.drugA} + ${m.drugB}</strong> — <span style="text-transform:uppercase; font-size:11px; font-weight:bold;">${m.severity}</span>
+            <span style="font-size:11px; color:#777;">(${m.source})</span>
+            <div style="margin-top:4px;">${m.description ? m.description : "These two medicines have a known interaction. Use clinical judgment before dispensing together."}</div>
+        </div>
+    `).join("");
+    document.getElementById("interaction-modal").style.display = "flex";
+}
+
+function medicineOptions(selectedId) {
+    let opts = '<option value="">-- select medicine --</option>';
+    MEDICINES.forEach(m => {
+        const sel = (String(m.id) === String(selectedId)) ? "selected" : "";
+        opts += `<option value="${m.id}" ${sel}>${m.name} (${m.stock} in stock)</option>`;
+    });
+    return opts;
+}
+
+function addRow() {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+        <td>
+            <select name="medicine_id[]" class="med-select" required>
+                ${medicineOptions()}
+            </select>
+        </td>
+        <td class="stock-cell">-</td>
+        <td class="price-cell">-</td>
+        <td><input type="number" name="sale_quantity[]" class="qty-input" min="1" value="1" required></td>
+        <td class="subtotal-cell">0.00</td>
+        <td><button type="button" class="btn btn-small btn-danger remove-row">✕</button></td>
+    `;
+    rowsBody.appendChild(tr);
+    attachRowEvents(tr);
+    updateTotal();
+}
+
+function attachRowEvents(tr) {
+    const select = tr.querySelector(".med-select");
+    const qtyInput = tr.querySelector(".qty-input");
+    const stockCell = tr.querySelector(".stock-cell");
+    const priceCell = tr.querySelector(".price-cell");
+    const subtotalCell = tr.querySelector(".subtotal-cell");
+    const removeBtn = tr.querySelector(".remove-row");
+
+    function refreshRow() {
+        const med = MEDICINES.find(m => String(m.id) === select.value);
+        if (med) {
+            stockCell.textContent = med.stock;
+            priceCell.textContent = med.price.toFixed(2);
+            qtyInput.max = med.stock;
+            const qty = parseInt(qtyInput.value) || 0;
+            const subtotal = qty * med.price;
+            subtotalCell.textContent = subtotal.toFixed(2);
+        } else {
+            stockCell.textContent = "-";
+            priceCell.textContent = "-";
+            subtotalCell.textContent = "0.00";
+        }
+        updateTotal();
+    }
+
+    select.addEventListener("change", () => {
+        refreshRow();
+        checkInteractions();
+    });
+    qtyInput.addEventListener("input", refreshRow);
+    removeBtn.addEventListener("click", () => {
+        tr.remove();
+        updateTotal();
+    });
+}
+
+function updateTotal() {
+    let total = 0;
+    document.querySelectorAll(".subtotal-cell").forEach(cell => {
+        total += parseFloat(cell.textContent) || 0;
+    });
+    totalDisplay.textContent = total.toFixed(2);
+}
+
+document.getElementById("add-row-btn").addEventListener("click", addRow);
+
+// Start with one row
+addRow();
+</script>
+
+{% else %}
+<div class="empty-state">
+    No medicines with available stock. Add inventory first before making a sale.
+</div>
+{% endif %}
+
+{% endblock %}
