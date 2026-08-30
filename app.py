@@ -1,5 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, jsonify, Response
-import sqlite3
+from flask import Flask, render_template, request, redirect, url_for, jsonify, Response, session
 from datetime import date, timedelta, datetime
 import os
 import urllib.request
@@ -7,9 +6,21 @@ import urllib.parse
 import json
 import csv
 import io
+import secrets
+import psycopg2
+import psycopg2.extras
 
 app = Flask(__name__)
-DB_PATH = os.path.join(os.path.dirname(__file__), "inventory.db")
+
+# SECRET_KEY signs the login session cookie — must be set in production (Vercel project
+# env vars). Falls back to a random value so local dev without a .env still runs, but
+# that means sessions won't survive a restart until you set a real one.
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+
+# Single shared staff password, set as the PHARMACY_PASSWORD env var. If it's not set at
+# all, the login gate is disabled (useful for local dev) — but that also means the app is
+# wide open, so always set this in production.
+PHARMACY_PASSWORD = os.environ.get("PHARMACY_PASSWORD")
 
 # Common INN (international generic name, used in Pakistan/UK) -> USAN (US name used by FDA/openFDA)
 # openFDA only recognizes the US name, so we translate before searching.
@@ -62,7 +73,7 @@ def lookup_openfda(drug_name):
         ]
         for url in urls:
             try:
-                with urllib.request.urlopen(url, timeout=6) as resp:
+                with urllib.request.urlopen(url, timeout=3) as resp:
                     data = json.loads(resp.read().decode())
                 results = data.get("results")
                 if results:
@@ -92,17 +103,38 @@ def lookup_drug():
     return jsonify(result)
 
 
+class DBWrapper:
+    """
+    Thin wrapper so the rest of the app can keep calling conn.execute(sql, params)
+    the way it did with sqlite3, while actually running on psycopg2/Postgres.
+    Converts the sqlite-style "?" placeholders to psycopg2's "%s".
+    """
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, params=()):
+        cur = self._conn.cursor()
+        cur.execute(sql.replace("?", "%s"), params)
+        return cur
+
+    def commit(self):
+        self._conn.commit()
+
+    def close(self):
+        self._conn.close()
+
+
 def get_db():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+    database_url = os.environ["DATABASE_URL"]  # e.g. from Neon/Vercel Postgres
+    conn = psycopg2.connect(database_url, cursor_factory=psycopg2.extras.RealDictCursor)
+    return DBWrapper(conn)
 
 
 def init_db():
     conn = get_db()
     conn.execute("""
         CREATE TABLE IF NOT EXISTS medicines (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id SERIAL PRIMARY KEY,
             name TEXT NOT NULL,
             batch_number TEXT,
             quantity INTEGER NOT NULL DEFAULT 0,
@@ -113,25 +145,24 @@ def init_db():
     """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS sales (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TEXT NOT NULL,
+            id SERIAL PRIMARY KEY,
+            created_at TIMESTAMP NOT NULL DEFAULT NOW(),
             total REAL NOT NULL
         )
     """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS sale_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            sale_id INTEGER NOT NULL,
+            id SERIAL PRIMARY KEY,
+            sale_id INTEGER NOT NULL REFERENCES sales(id),
             medicine_name TEXT NOT NULL,
             quantity INTEGER NOT NULL,
             unit_price REAL NOT NULL,
-            subtotal REAL NOT NULL,
-            FOREIGN KEY (sale_id) REFERENCES sales(id)
+            subtotal REAL NOT NULL
         )
     """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS interactions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id SERIAL PRIMARY KEY,
             drug_a TEXT NOT NULL,
             drug_b TEXT NOT NULL,
             severity TEXT NOT NULL DEFAULT 'Moderate',
@@ -139,24 +170,52 @@ def init_db():
         )
     """)
 
-    # Safe migrations for columns added after the original tables were created.
-    # SQLite has no "ADD COLUMN IF NOT EXISTS", so check existing columns first.
-    existing_med_cols = {row["name"] for row in conn.execute("PRAGMA table_info(medicines)")}
+    # Postgres supports ADD COLUMN IF NOT EXISTS directly, so no need for the
+    # PRAGMA-based introspection the SQLite version used.
     for col in ("indication", "contraindication", "side_effects", "generic_name", "interactions_text"):
-        if col not in existing_med_cols:
-            conn.execute(f"ALTER TABLE medicines ADD COLUMN {col} TEXT")
-
-    existing_item_cols = {row["name"] for row in conn.execute("PRAGMA table_info(sale_items)")}
+        conn.execute(f"ALTER TABLE medicines ADD COLUMN IF NOT EXISTS {col} TEXT")
     for col in ("indication", "contraindication", "side_effects"):
-        if col not in existing_item_cols:
-            conn.execute(f"ALTER TABLE sale_items ADD COLUMN {col} TEXT")
+        conn.execute(f"ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS {col} TEXT")
     # Snapshot of the medicine's purchase price at the moment it was sold, so profit
     # reports stay accurate even if purchase_price is edited later on the medicine record.
-    if "purchase_price_at_sale" not in existing_item_cols:
-        conn.execute("ALTER TABLE sale_items ADD COLUMN purchase_price_at_sale REAL")
+    conn.execute("ALTER TABLE sale_items ADD COLUMN IF NOT EXISTS purchase_price_at_sale REAL")
 
     conn.commit()
     conn.close()
+
+
+# --- Login gate -------------------------------------------------------------
+# A single shared password protects every route except /login itself.
+LOGIN_EXEMPT_ENDPOINTS = {"login", "static"}
+
+
+@app.before_request
+def require_login():
+    if not PHARMACY_PASSWORD:
+        return  # login gate disabled — no PHARMACY_PASSWORD set (e.g. local dev)
+    if request.endpoint in LOGIN_EXEMPT_ENDPOINTS or request.endpoint is None:
+        return
+    if not session.get("logged_in"):
+        return redirect(url_for("login", next=request.path))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        entered = request.form.get("password", "")
+        if PHARMACY_PASSWORD and secrets.compare_digest(entered, PHARMACY_PASSWORD):
+            session["logged_in"] = True
+            session.permanent = True
+            return redirect(request.args.get("next") or url_for("index"))
+        error = "Incorrect password."
+    return render_template("login.html", error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.pop("logged_in", None)
+    return redirect(url_for("login"))
 
 
 @app.route("/")
@@ -353,10 +412,10 @@ def checkout():
         return redirect(url_for("billing"))
 
     cur = conn.execute(
-        "INSERT INTO sales (created_at, total) VALUES (?, ?)",
-        (datetime.now().isoformat(timespec="seconds"), total),
+        "INSERT INTO sales (created_at, total) VALUES (?, ?) RETURNING id",
+        (datetime.now(), total),
     )
-    sale_id = cur.lastrowid
+    sale_id = cur.fetchone()["id"]
 
     for item in items:
         conn.execute(
@@ -411,8 +470,8 @@ def resolve_report_range():
     return range_key, start, end
 
 
-def compute_report_data(start_s, end_s):
-    """Runs the sales report queries for [start_s, end_s] (ISO date strings) and returns a dict of results."""
+def compute_report_data(start, end):
+    """Runs the sales report queries for [start, end] (date objects) and returns a dict of results."""
     # For each sale item, prefer the purchase price captured at sale time; fall back to the
     # medicine's current purchase price for older rows recorded before that column existed.
     cost_expr = "si.quantity * COALESCE(si.purchase_price_at_sale, m.purchase_price, 0)"
@@ -428,7 +487,7 @@ def compute_report_data(start_s, end_s):
             JOIN sale_items si ON si.sale_id = s.id
             LEFT JOIN medicines m ON m.name = si.medicine_name
             WHERE date(s.created_at) BETWEEN ? AND ?""",
-        (start_s, end_s),
+        (start, end),
     ).fetchone()
 
     revenue = totals_row["revenue"] or 0
@@ -445,14 +504,16 @@ def compute_report_data(start_s, end_s):
             LEFT JOIN medicines m ON m.name = si.medicine_name
             WHERE date(s.created_at) BETWEEN ? AND ?
             GROUP BY day ORDER BY day""",
-        (start_s, end_s),
+        (start, end),
     ).fetchall()
 
     daily = []
     for r in daily_rows:
         rev = r["revenue"] or 0
         cst = r["cost"] or 0
-        daily.append({"day": r["day"], "revenue": rev, "cost": cst, "profit": rev - cst})
+        day_val = r["day"]
+        day_str = day_val.isoformat() if hasattr(day_val, "isoformat") else str(day_val)
+        daily.append({"day": day_str, "revenue": rev, "cost": cst, "profit": rev - cst})
 
     max_daily_revenue = max((d["revenue"] for d in daily), default=0)
     for d in daily:
@@ -469,7 +530,7 @@ def compute_report_data(start_s, end_s):
             WHERE date(s.created_at) BETWEEN ? AND ?
             GROUP BY si.medicine_name
             ORDER BY revenue DESC""",
-        (start_s, end_s),
+        (start, end),
     ).fetchall()
 
     best_sellers = []
@@ -504,7 +565,7 @@ def compute_report_data(start_s, end_s):
 def reports():
     range_key, start, end = resolve_report_range()
     start_s, end_s = start.isoformat(), end.isoformat()
-    data = compute_report_data(start_s, end_s)
+    data = compute_report_data(start, end)
 
     return render_template(
         "reports.html",
@@ -526,7 +587,7 @@ def reports():
 def export_sales_report_csv():
     range_key, start, end = resolve_report_range()
     start_s, end_s = start.isoformat(), end.isoformat()
-    data = compute_report_data(start_s, end_s)
+    data = compute_report_data(start, end)
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -686,4 +747,5 @@ init_db()  # ensures the table exists whether run directly or via gunicorn
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    debug_mode = os.environ.get("FLASK_DEBUG", "0") == "1"
+    app.run(host="0.0.0.0", port=port, debug=debug_mode)
